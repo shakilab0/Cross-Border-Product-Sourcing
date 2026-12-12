@@ -328,7 +328,8 @@ export type MarketplaceSyncPayload = {
   variant_id?: number | null;
   category_slug?: string | null;
   limit_per_country?: number;
-  mode?: "LOCAL" | "BULK";
+  mode?: "LOCAL" | "BULK" | "BOTH";
+  bulk_moq?: number;
   refresh_fx?: boolean;
   note?: string;
 };
@@ -336,6 +337,8 @@ export type MarketplaceSyncPayload = {
 export type MarketplaceSyncItem = {
   offer_id: number;
   action: "created" | "updated";
+  mode?: "LOCAL" | "BULK";
+  moq?: number;
   provider: string;
   external_id: string;
   title: string;

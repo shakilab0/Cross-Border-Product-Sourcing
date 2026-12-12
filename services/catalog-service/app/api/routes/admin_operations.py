@@ -2068,6 +2068,7 @@ def admin_marketplace_sync(
         category_slug=payload.category_slug,
         limit_per_country=payload.limit_per_country,
         mode=payload.mode,
+        bulk_moq=payload.bulk_moq,
         refresh_fx=payload.refresh_fx,
     )
     if result.ok:

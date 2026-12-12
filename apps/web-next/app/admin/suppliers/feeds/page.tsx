@@ -27,7 +27,8 @@ export default function AdminMarketplaceFeedsPage() {
   const [provider, setProvider] = useState<ProviderChoice>("auto");
   const [selectedCountries, setSelectedCountries] = useState<string[]>(["IN", "SG"]);
   const [variantId, setVariantId] = useState("");
-  const [mode, setMode] = useState<"LOCAL" | "BULK">("LOCAL");
+  const [mode, setMode] = useState<"LOCAL" | "BULK" | "BOTH">("BOTH");
+  const [bulkMoq, setBulkMoq] = useState("10");
   const [limitPerCountry, setLimitPerCountry] = useState("3");
   const [refreshFx, setRefreshFx] = useState(true);
   const [note, setNote] = useState("");
@@ -107,6 +108,7 @@ export default function AdminMarketplaceFeedsPage() {
         variant_id: variantId ? Number(variantId) : null,
         limit_per_country: Number(limitPerCountry) || 3,
         mode,
+        bulk_moq: Number(bulkMoq) || 10,
         refresh_fx: refreshFx,
         note: note.trim() || undefined,
       });
@@ -250,10 +252,24 @@ export default function AdminMarketplaceFeedsPage() {
 
             <label>
               <span>{bn ? "অফার মোড" : "Offer mode"}</span>
-              <select value={mode} onChange={event => setMode(event.target.value as "LOCAL" | "BULK")}>
-                <option value="LOCAL">LOCAL</option>
-                <option value="BULK">BULK</option>
+              <select value={mode} onChange={event => setMode(event.target.value as "LOCAL" | "BULK" | "BOTH")}>
+                <option value="BOTH">{bn ? "BOTH — রিটেইল (AIR) + হোলসেল (SEA)" : "BOTH — Retail (AIR) + Wholesale (SEA)"}</option>
+                <option value="BULK">{bn ? "BULK — শুধু হোলসেল (SEA)" : "BULK — Wholesale only (SEA)"}</option>
+                <option value="LOCAL">{bn ? "LOCAL — শুধু রিটেইল (AIR)" : "LOCAL — Retail only (AIR)"}</option>
               </select>
+            </label>
+
+            <label>
+              <span>{bn ? "হোলসেল MOQ (BULK)" : "Wholesale MOQ (BULK)"}</span>
+              <input
+                type="number"
+                min={1}
+                max={1000}
+                required
+                disabled={mode === "LOCAL"}
+                value={bulkMoq}
+                onChange={event => setBulkMoq(event.target.value)}
+              />
             </label>
 
             <label>
@@ -400,6 +416,7 @@ export default function AdminMarketplaceFeedsPage() {
                 <thead>
                   <tr>
                     <th>{bn ? "দেশ" : "Country"}</th>
+                    <th>{bn ? "মোড / MOQ" : "Mode / MOQ"}</th>
                     <th>{bn ? "প্রোভাইডার" : "Provider"}</th>
                     <th>{bn ? "প্রোডাক্ট" : "Item"}</th>
                     <th>{bn ? "সাপ্লায়ার" : "Seller"}</th>
@@ -412,6 +429,7 @@ export default function AdminMarketplaceFeedsPage() {
                     items.map(item => (
                       <tr key={`${code}-${item.offer_id}`}>
                         <td><strong>{code}</strong></td>
+                        <td>{item.mode || "LOCAL"} · MOQ {item.moq ?? 1}</td>
                         <td>{item.provider}</td>
                         <td>
                           {item.source_url ? (

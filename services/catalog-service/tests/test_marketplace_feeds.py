@@ -55,17 +55,18 @@ def session():
         db.flush()
 
         for country in countries:
-            db.add(
-                ShippingRateCard(
-                    country_id=country.id,
-                    method="AIR",
-                    min_kg=Decimal("0"),
-                    max_kg=Decimal("50"),
-                    cost_bdt=Decimal("650"),
-                    price_source="admin",
-                    verified_at=NOW,
+            for method, cost in (("AIR", Decimal("650")), ("SEA", Decimal("1150"))):
+                db.add(
+                    ShippingRateCard(
+                        country_id=country.id,
+                        method=method,
+                        min_kg=Decimal("0"),
+                        max_kg=Decimal("50"),
+                        cost_bdt=cost,
+                        price_source="admin",
+                        verified_at=NOW,
+                    )
                 )
-            )
             db.add(
                 DutyRule(
                     country_id=country.id,
@@ -152,25 +153,26 @@ def test_amazon_serpapi_syncs_two_countries_and_quotes_are_verified(session: Ses
     assert result.ok is True
     assert result.countries_synced == ["IN", "SG"]
     assert result.countries_failed == {}
-    assert result.offers_created == 2
+    assert result.offers_created == 4  # LOCAL + BULK for each of the 2 countries
     assert result.offers_updated == 0
     assert result.currencies_added == ["INR"]
     assert result.fx_refreshed is True
     assert result.variant_id is not None
 
-    # Both countries can now be quoted with live verified API prices.
+    # Both countries can now be quoted in LOCAL (retail/AIR) and BULK (wholesale/SEA) modes.
     quote_in = build_quote(
         session,
         QuoteRequestIn(variant_id=result.variant_id, country="IN", mode="LOCAL", qty=1, delivery_type="DOOR"),
     )
-    quote_sg = build_quote(
+    quote_sg_bulk = build_quote(
         session,
-        QuoteRequestIn(variant_id=result.variant_id, country="SG", mode="LOCAL", qty=1, delivery_type="DOOR"),
+        QuoteRequestIn(variant_id=result.variant_id, country="SG", mode="BULK", qty=10, delivery_type="DOOR"),
     )
     assert quote_in["pricing"]["components"][0]["source"] == "api"
     assert quote_in["pricing"]["components"][0]["currency"] == "INR"
-    assert quote_sg["pricing"]["components"][0]["source"] == "api"
-    assert quote_sg["pricing"]["components"][0]["currency"] == "SGD"
+    assert quote_sg_bulk["pricing"]["components"][0]["source"] == "api"
+    assert quote_sg_bulk["pricing"]["components"][0]["currency"] == "SGD"
+    assert quote_sg_bulk["pricing"]["components"][2]["method"] == "SEA"
 
     # Re-running the same sync updates offers idempotently without creating duplicates.
     second = sync_marketplace_products(
@@ -186,8 +188,8 @@ def test_amazon_serpapi_syncs_two_countries_and_quotes_are_verified(session: Ses
     session.commit()
     assert second.ok is True
     assert second.offers_created == 0
-    assert second.offers_updated == 2
-    assert len(session.scalars(select(SellerOffer)).all()) == 2
+    assert second.offers_updated == 4
+    assert len(session.scalars(select(SellerOffer)).all()) == 4
 
 
 def test_amazon_rapidapi_parses_turkish_and_indian_prices(session: Session) -> None:

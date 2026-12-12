@@ -33,7 +33,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--variant-id", type=int, default=None, help="Attach live offers to an existing variant ID.")
     parser.add_argument("--category-slug", default=None, help="Optional target category slug for new products.")
     parser.add_argument("--limit", type=int, default=3, help="Offers per country (1-10, default: 3).")
-    parser.add_argument("--mode", default="LOCAL", choices=["LOCAL", "BULK"], help="Offer mode (LOCAL or BULK).")
+    parser.add_argument(
+        "--mode",
+        default="BOTH",
+        choices=["BOTH", "LOCAL", "BULK"],
+        help="Offer mode: BOTH (retail AIR + wholesale SEA), LOCAL, or BULK (default: BOTH).",
+    )
+    parser.add_argument("--bulk-moq", type=int, default=10, help="MOQ for BULK wholesale offers (default: 10).")
     parser.add_argument("--no-fx-refresh", action="store_true", help="Skip live FX refresh after syncing offers.")
     args = parser.parse_args(argv)
 
@@ -50,6 +56,7 @@ def main(argv: list[str] | None = None) -> int:
             category_slug=args.category_slug,
             limit_per_country=args.limit,
             mode=args.mode,
+            bulk_moq=args.bulk_moq,
             refresh_fx=not args.no_fx_refresh,
         )
         if result.ok:

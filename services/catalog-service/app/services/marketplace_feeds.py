@@ -733,7 +733,9 @@ def sync_marketplace_products(
     variant_id: int | None = None,
     category_slug: str | None = None,
     limit_per_country: int = 3,
-    mode: str = "LOCAL",
+    mode: str = "BOTH",
+    bulk_moq: int = 10,
+    bulk_stock: int = 250,
     refresh_fx: bool = True,
     http_fetch: HttpFetcher | None = None,
     fx_fetch: Callable[[str], tuple[dict[str, Decimal], datetime | None]] | None = None,
@@ -743,7 +745,7 @@ def sync_marketplace_products(
 
     cleaned_query = (query or "").strip()
     normalized_provider = (provider or "auto").strip().lower()
-    normalized_mode = (mode or "LOCAL").strip().upper()
+    normalized_mode = (mode or "BOTH").strip().upper()
     normalized_countries: list[str] = []
     for code in countries:
         c = str(code or "").strip().upper()
@@ -763,14 +765,17 @@ def sync_marketplace_products(
     if normalized_provider not in VALID_PROVIDERS:
         result.error = f"Unsupported provider '{normalized_provider}'"
         return result
-    if normalized_mode not in {"LOCAL", "BULK"}:
-        result.error = "Mode must be LOCAL or BULK"
+    if normalized_mode not in {"LOCAL", "BULK", "BOTH"}:
+        result.error = "Mode must be LOCAL, BULK, or BOTH"
         return result
     if not normalized_countries:
         result.error = "At least one country code is required"
         return result
 
     limit = max(1, min(int(limit_per_country), 10))
+    resolved_bulk_moq = max(1, min(int(bulk_moq), 1000))
+    resolved_bulk_stock = max(resolved_bulk_moq, min(int(bulk_stock), 10000))
+    target_modes = ("LOCAL", "BULK") if normalized_mode == "BOTH" else (normalized_mode,)
     now = now or utc_now()
     valid_until = now + timedelta(days=max(1, settings.marketplace_offer_ttl_days))
 
@@ -878,80 +883,85 @@ def sync_marketplace_products(
                 rating=item.rating,
             )
             reference = f"{item.provider}:{code}:{item.external_id}"[:255]
-            existing_offer = session.scalar(
-                select(SellerOffer).where(
-                    SellerOffer.variant_id == variant.id,
-                    SellerOffer.country_id == country.id,
-                    SellerOffer.seller_id == seller.id,
-                    SellerOffer.mode == normalized_mode,
-                    SellerOffer.source_reference == reference,
-                )
-            )
-            if existing_offer is None:
-                # Also match by seller + variant + country + mode so repeated syncs
-                # for the same marketplace seller update cleanly instead of spamming duplicates.
+            for offer_mode in target_modes:
+                offer_moq = resolved_bulk_moq if offer_mode == "BULK" else item.moq
+                offer_stock = resolved_bulk_stock if offer_mode == "BULK" else item.stock
                 existing_offer = session.scalar(
                     select(SellerOffer).where(
                         SellerOffer.variant_id == variant.id,
                         SellerOffer.country_id == country.id,
                         SellerOffer.seller_id == seller.id,
-                        SellerOffer.mode == normalized_mode,
-                        SellerOffer.price_source == "api",
-                        SellerOffer.source_url == item.source_url,
+                        SellerOffer.mode == offer_mode,
+                        SellerOffer.source_reference == reference,
                     )
                 )
+                if existing_offer is None:
+                    # Also match by seller + variant + country + mode so repeated syncs
+                    # for the same marketplace seller update cleanly instead of spamming duplicates.
+                    existing_offer = session.scalar(
+                        select(SellerOffer).where(
+                            SellerOffer.variant_id == variant.id,
+                            SellerOffer.country_id == country.id,
+                            SellerOffer.seller_id == seller.id,
+                            SellerOffer.mode == offer_mode,
+                            SellerOffer.price_source == "api",
+                            SellerOffer.source_url == item.source_url,
+                        )
+                    )
 
-            if existing_offer is None:
-                offer = SellerOffer(
-                    variant_id=variant.id,
-                    country_id=country.id,
-                    seller_id=seller.id,
-                    mode=normalized_mode,
-                    price_origin=item.price,
-                    currency=item.currency,
-                    stock=item.stock,
-                    moq=item.moq,
-                    source_url=item.source_url,
-                    is_active=True,
-                    price_source="api",
-                    source_reference=reference,
-                    verified_at=now,
-                    valid_until=valid_until,
+                if existing_offer is None:
+                    offer = SellerOffer(
+                        variant_id=variant.id,
+                        country_id=country.id,
+                        seller_id=seller.id,
+                        mode=offer_mode,
+                        price_origin=item.price,
+                        currency=item.currency,
+                        stock=offer_stock,
+                        moq=offer_moq,
+                        source_url=item.source_url,
+                        is_active=True,
+                        price_source="api",
+                        source_reference=reference,
+                        verified_at=now,
+                        valid_until=valid_until,
+                    )
+                    session.add(offer)
+                    session.flush()
+                    result.offers_created += 1
+                    action = "created"
+                else:
+                    existing_offer.price_origin = item.price
+                    existing_offer.currency = item.currency
+                    existing_offer.stock = offer_stock
+                    existing_offer.moq = offer_moq
+                    existing_offer.source_url = item.source_url
+                    existing_offer.is_active = True
+                    existing_offer.archived_at = None
+                    existing_offer.price_source = "api"
+                    existing_offer.source_reference = reference
+                    existing_offer.verified_at = now
+                    existing_offer.valid_until = valid_until
+                    offer = existing_offer
+                    result.offers_updated += 1
+                    action = "updated"
+
+                imported_currencies.add(item.currency)
+                country_summary.append(
+                    {
+                        "offer_id": offer.id,
+                        "action": action,
+                        "mode": offer_mode,
+                        "moq": offer.moq,
+                        "provider": item.provider,
+                        "external_id": item.external_id,
+                        "title": item.title,
+                        "seller": seller.name,
+                        "price_origin": format(item.price, "f"),
+                        "currency": item.currency,
+                        "source_url": item.source_url,
+                    }
                 )
-                session.add(offer)
-                session.flush()
-                result.offers_created += 1
-                action = "created"
-            else:
-                existing_offer.price_origin = item.price
-                existing_offer.currency = item.currency
-                existing_offer.stock = item.stock
-                existing_offer.moq = item.moq
-                existing_offer.source_url = item.source_url
-                existing_offer.is_active = True
-                existing_offer.archived_at = None
-                existing_offer.price_source = "api"
-                existing_offer.source_reference = reference
-                existing_offer.verified_at = now
-                existing_offer.valid_until = valid_until
-                offer = existing_offer
-                result.offers_updated += 1
-                action = "updated"
-
-            imported_currencies.add(item.currency)
-            country_summary.append(
-                {
-                    "offer_id": offer.id,
-                    "action": action,
-                    "provider": item.provider,
-                    "external_id": item.external_id,
-                    "title": item.title,
-                    "seller": seller.name,
-                    "price_origin": format(item.price, "f"),
-                    "currency": item.currency,
-                    "source_url": item.source_url,
-                }
-            )
         result.countries_synced.append(code)
         result.items_by_country[code] = country_summary
 
